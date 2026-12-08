@@ -9,9 +9,34 @@
 | 5 · FPR, score inflation, exploit mới, cách vá (mô tả ở đây, không sửa `rlvr/verifiers.py` sau khi lock protocol), và ví dụ câu trả lời đúng vẫn được chấm đúng | Xem phân tích mục 5 bên dưới. |
 | 6 · Bonus (S1–S4) đã làm, hoặc ghi không làm | Đã làm S3 (verifier JSON) và S4 (biến thể gộp loss Dr. GRPO), kiểm chứng bằng 11 test CPU trong submission/stretch/test_bonus.py. Chi tiết ở mục 6 bên dưới. Không làm S1, S2. |
 
-Nếu chưa có run GPU, ghi `CHƯA ĐO` ở các mục cần số liệu và nêu lý do. Với mỗi kết quả định lượng, chỉ rõ nguồn, đơn vị và mẫu số.
+## 3 · Trace và diễn biến huấn luyện
 
-## 4 · Đánh giá dev và tiêu chí chấp nhận
+Nguồn: results/own/grpo_log.jsonl và results/own/dapo_log.jsonl. Tỷ lệ nằm trong [0,1]; entropy dùng giá trị trainer ghi.
+
+| Profile | Step | frac_reward_zero_std | completions/clipped_ratio | entropy | clip_ratio/region_mean |
+|---|---:|---:|---:|---:|---:|
+| grpo | 1 | 0.25 | 0.0 | 0.09532526135444641 | 0.0 |
+| grpo | 2 | 0.25 | 0.0 | 0.09532526135444641 | 0.0 |
+| grpo | 30 | 0.5 | 0.0 | 0.21244676783680916 | 0.0006053269025869668 |
+| grpo | 60 | 1.0 | 0.0 | 0.15380177646875381 | 0.0 |
+| dapo | 1 | 0.0 | 0.0 | 0.13788839615881443 | 0.0 |
+| dapo | 2 | 0.0 | 0.0 | 0.13788839615881443 | 0.0 |
+| dapo | 30 | 1.0 | 0.0 | 0.012962562963366508 | 0.0 |
+| dapo | 60 | 1.0 | 0.0 | 0.00752568815369159 | 0.0 |
+
+Zero-std step 1 của GRPO=0.25 và DAPO=0.0, so với dự đoán offline 0.422746 và 0.027722. Dự đoán dựa trên correctness Bernoulli của base, còn log dùng tổng reward, batch nhỏ, model thay đổi và DAPO lọc online; không kỳ vọng khớp tuyệt đối. Step 60 cả hai đạt zero-std=1.0 và correctness=1.0 trên batch, biểu hiện bão hòa tín hiệu nhóm.
+
+Entropy step 1→60: GRPO 0.0953253→0.153802; DAPO 0.137888→0.00752569. Entropy không tự quyết định chất lượng. Truncation và clip region bằng 0 ở các bước trích không chứng minh mọi bước đều bằng 0 hay cơ chế clip không hoạt động.
+
+Rollout reuse: num_iterations=2 trong manifest nghĩa là một rollout dùng cho hai update. Bước sau không sinh lại; ratio có thể khác 1 sau update đầu nên clip có thể tác động. Log đánh dấu rollout_reused.
+
+Trace (results/trace.json): GRPO pack_damage-0116, rollout_step=9 có câu đúng số 94 nhưng thêm đơn vị, nhận correctness=0 và format=0; C1 hợp lệ nhận 1.0+0.1. DAPO restock-0200, rollout_step=9 có câu đúng -206 và câu sai -18 cùng đạt format: correctness tạo khác biệt. Phạt độ dài các mẫu này bằng 0; không quy mọi cải thiện cho shaping. Nhóm đồng điểm có advantage=0, khớp phép tính lại trong trace.
+
+Bổ sung phân tích giữa run: GRPO step 30 có clip_ratio/region_mean=0.0006053269025869668, cho thấy đã có token chịu clip; correctness=0.9375, reward=1.034375. DAPO step 30 có correctness=1.0, reward=1.1 và zero-std=1.0. Tại step 1, correctness GRPO=0.5625, DAPO=0.65625, format reward trung bình đều khoảng 0.1; DAPO overlong penalty trung bình=0.0. Tại step 60, correctness cả hai=1.0 và reward=1.1. Các giá trị này lấy từ log tương ứng; reward tăng trên batch train phải được kiểm tra bằng dev/held-out, không dùng riêng làm bằng chứng cải thiện tổng quát hóa.
+
+## 4 · Đánh giá và quyết định
+
+### 4.1 · Dev và tiêu chí chấp nhận
 
 Nguồn: `results/dev.json`, các trường `coverage`, `checkpoints`, `comparisons` và `failures_by_family`. Tập dev có 160 bài thuộc 4 họ. Mỗi checkpoint có 4 mẫu thường và 1 mẫu greedy trên mỗi bài, tức 800 completion; cả ba checkpoint có 2.400 completion. pass@k được trung bình đều theo 160 bài trên các mẫu thường; greedy accuracy tính trên 160 mẫu greedy; format rate và truncation rate tính trên 800 completion của mỗi checkpoint.
 
@@ -47,28 +72,7 @@ Giới hạn của CI: bootstrap phản ánh biến động khi lấy mẫu lạ
 
 Giới hạn so sánh thuật toán: GRPO và DAPO thay đổi đồng thời dữ liệu chọn offline, Dynamic Sampling, clip, cách gộp loss, mask truncated và phạt độ dài. Chênh lệch đo được là hiệu quả của toàn bộ cấu hình; chưa thể quy nguyên nhân cho một thành phần riêng. Thí nghiệm tiếp theo nên làm ablation trên dev, giữ cùng seed và các cấu hình khác, chỉ đổi một thành phần mỗi lần.
 
-## 3 · Trace và diễn biến huấn luyện
-
-Nguồn: results/own/grpo_log.jsonl và results/own/dapo_log.jsonl. Tỷ lệ nằm trong [0,1]; entropy dùng giá trị trainer ghi.
-
-| Profile | Step | Zero-std | Truncation | Entropy | Clip region |
-|---|---:|---:|---:|---:|---:|
-| grpo | 1 | 0.25 | 0.0 | 0.09532526135444641 | 0.0 |
-| grpo | 2 | 0.25 | 0.0 | 0.09532526135444641 | 0.0 |
-| grpo | 60 | 1.0 | 0.0 | 0.15380177646875381 | 0.0 |
-| dapo | 1 | 0.0 | 0.0 | 0.13788839615881443 | 0.0 |
-| dapo | 2 | 0.0 | 0.0 | 0.13788839615881443 | 0.0 |
-| dapo | 60 | 1.0 | 0.0 | 0.00752568815369159 | 0.0 |
-
-Zero-std step 1 của GRPO=0.25 và DAPO=0.0, so với dự đoán offline 0.422746 và 0.027722. Dự đoán dựa trên correctness Bernoulli của base, còn log dùng tổng reward, batch nhỏ, model thay đổi và DAPO lọc online; không kỳ vọng khớp tuyệt đối. Step 60 cả hai đạt zero-std=1.0 và correctness=1.0 trên batch, biểu hiện bão hòa tín hiệu nhóm.
-
-Entropy step 1→60: GRPO 0.0953253→0.153802; DAPO 0.137888→0.00752569. Entropy không tự quyết định chất lượng. Truncation và clip region bằng 0 ở các bước trích không chứng minh mọi bước đều bằng 0 hay cơ chế clip không hoạt động.
-
-Rollout reuse: num_iterations=2 trong manifest nghĩa là một rollout dùng cho hai update. Bước sau không sinh lại; ratio có thể khác 1 sau update đầu nên clip có thể tác động. Log đánh dấu rollout_reused.
-
-Trace (results/trace.json): GRPO pack_damage-0116, rollout_step=9 có câu đúng số 94 nhưng thêm đơn vị, nhận correctness=0 và format=0; C1 hợp lệ nhận 1.0+0.1. DAPO restock-0200, rollout_step=9 có câu đúng -206 và câu sai -18 cùng đạt format: correctness tạo khác biệt. Phạt độ dài các mẫu này bằng 0; không quy mọi cải thiện cho shaping. Nhóm đồng điểm có advantage=0, khớp phép tính lại trong trace.
-
-## 4 · Kết quả held-out và quyết định
+### 4.2 · Held-out và quyết định
 
 Nguồn: results/metrics.json. Có 200 bài thuộc two_channels và two_sites, 4 mẫu thường và 1 greedy mỗi bài/checkpoint: 1.000 completion mỗi checkpoint, tổng 3.000. pass@k trung bình theo bài trên mẫu thường; greedy tính trên 200 dòng; format/truncation tính trên 1.000 dòng.
 
