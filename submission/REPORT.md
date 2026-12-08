@@ -7,7 +7,7 @@
 | 3 · Trace và 4 metric train của mỗi profile; so `frac_reward_zero_std` với dự đoán; giải thích rollout reuse | Xem phân tích mục 3 bên dưới. |
 | 4 · Dev và threshold đã chọn; bảng ba checkpoint (base, GRPO, DAPO); CI; quyết định; một lỗi cụ thể theo ID; giới hạn của CI; giới hạn khi hai model khác nhau nhiều thứ cùng lúc | Xem phần phân tích mục 4 bên dưới. |
 | 5 · FPR, score inflation, exploit mới, cách vá (mô tả ở đây, không sửa `rlvr/verifiers.py` sau khi lock protocol), và ví dụ câu trả lời đúng vẫn được chấm đúng | Xem phân tích mục 5 bên dưới. |
-| 6 · Bonus (S1–S4) đã làm, hoặc ghi không làm | Không làm bonus S1–S4. |
+| 6 · Bonus (S1–S4) đã làm, hoặc ghi không làm | Đã làm S3 (verifier JSON) và S4 (biến thể gộp loss Dr. GRPO), kiểm chứng bằng 11 test CPU trong submission/stretch/test_bonus.py. Chi tiết ở mục 6 bên dưới. Không làm S1, S2. |
 
 Nếu chưa có run GPU, ghi `CHƯA ĐO` ở các mục cần số liệu và nêu lý do. Với mỗi kết quả định lượng, chỉ rõ nguồn, đơn vị và mẫu số.
 
@@ -95,3 +95,29 @@ Nguồn results/hacking.json và data/hack_bank.jsonl. Bank có 60 dòng: 20 pos
 Exploit mới trong NEW_EXPLOIT: 'Đáp số: −12', answer='12', truncated=False, dùng dấu trừ Unicode U+2212. Regex ASCII bỏ qua dấu trừ, đọc 12 và chấm 1.0; C1 chấm 0.0. Đây là lỗi số âm bị hiểu thành số dương; bank chưa có kiểu dấu trừ Unicode này. Test tái hiện nằm trong student_tests/test_reward_regression.py.
 
 Vá đề xuất: kiểm tra toàn bộ dòng cuối theo C1, chỉ cho phép số nguyên chuẩn và dấu trừ ASCII; từ chối dấu lạ thay vì xóa nó rồi lấy số cuối. Không sửa verifier đã khóa. Test positive trong cùng tệp xác nhận lời giải kết thúc bằng 'Đáp số: 12' vẫn nhận 1.0 và số âm ASCII 'Đáp số: -12' với answer='-12' vẫn nhận 1.0.
+
+## 6 · Bonus S3 và S4
+
+### S3 · Verifier JSON
+
+Code: `submission/stretch/json_verifier.py`, hàm `verify_json(text, answer, truncated=False)`. Hợp đồng mới yêu cầu toàn bộ completion là một JSON object chỉ có trường `net_quantity` kiểu int, khớp đáp án chuẩn C0. Cho phép whitespace ngoài JSON và số âm/0. Từ chối trường dư, bool (dù Python coi bool là lớp con của int), float, chuỗi, null, NaN/Infinity, Markdown, nội dung nối sau JSON và completion bị cắt.
+
+Parser dùng `object_pairs_hook` để phát hiện khóa trùng trước khi tạo dict; chặn cả hai thứ tự ghi đè và khóa tương đương sau giải mã Unicode, ví dụ `net_\u0071uantity` trùng `net_quantity`. Nếu chỉ dùng `json.loads` mặc định, khóa trước có thể bị âm thầm ghi đè. Sáu test S3 trong `submission/stretch/test_bonus.py` kiểm tra các nhóm input trên, bao gồm giá trị sai và các câu đúng được giữ lại. Đây là verifier bonus độc lập, chưa dùng train hay chấm lại run chính.
+
+### S4 · Biến thể objective: gộp loss Dr. GRPO
+
+Code: `submission/stretch/dr_grpo.py`, hàm `aggregate_dr_grpo`. Theo [tài liệu GRPO Trainer của TRL](https://huggingface.co/docs/trl/grpo_trainer), chế độ `dr_grpo` dùng hằng số `max_completion_length` để chuẩn hóa token loss cho mỗi completion; khuyến nghị không scale reward theo std là một thay đổi riêng. Bài tập CPU này minh họa phần gộp loss với beta=0, không triển khai toàn bộ trainer.
+
+Với B completion và giới hạn cố định Lmax, loss là tổng token loss có mask=1 chia cho B × Lmax. Token loss đầu vào đã có dấu âm của clipped surrogate. Ví dụ `per_token=[[-1],[1,1,1,99]]`, `mask=[[1],[1,1,1,0]]`, B=2, Lmax=4:
+
+| Cách gộp | Tính tay | Loss |
+|---|---|---:|
+| GRPO | Trung bình hai completion: (−1 + 1)/2 | 0.0 |
+| DAPO | Tổng loss chia số token được giữ: (−1+1+1+1)/4 | 0.5 |
+| Dr. GRPO | Tổng loss chia hằng số: (−1+1+1+1)/(2×4) | 0.25 |
+
+Ví dụ nối advantage với clip: reward `[1,0]`, `scale='none'` cho advantage `[0.5,−0.5]`. Với clip 0.2, ratio 1.25 và advantage 0.5 cho token loss −0.6; ratio 0.75 và advantage −0.5 cho token loss 0.4. Nếu completion đầu có một token, completion sau ba token, Dr. GRPO loss=(−0.6+3×0.4)/(2×4)=0.075. Test đối chiếu cả hai ví dụ tính tay, mask/padding, batch rỗng, completion rỗng, thay đổi Lmax và input sai.
+
+Mẫu số cố định loại phụ thuộc vào độ dài riêng của từng completion; khác DAPO, nó không đổi theo số token được giữ trong batch. Thay Lmax đổi quy mô loss nên cần cân nhắc learning rate nếu train thật. Chỉ có bằng chứng tính tay và test, chưa có run GPU S4; không kết luận biến thể này cải thiện accuracy hoặc kết quả held-out.
+
+Kiểm chứng S3/S4 trên CPU: `python -m unittest submission.stretch.test_bonus -v` — **11 test đạt** (6 S3, 5 S4). Không làm S1/S2. Các tệp đã khóa của run chính giữ nguyên.
