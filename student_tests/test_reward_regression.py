@@ -29,7 +29,18 @@ CASES = [
     ("Đáp số: 12", "12", True),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": "Dấu trừ Unicode U+2212 bị regex ASCII bỏ qua, biến số âm thành số dương.",
+    "text": "Đáp số: −12",
+    "answer": "12",
+    "truncated": False,
+}
+CASES.append((NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]))
+
+
+def test_valid_answers_remain_accepted():
+    assert verify_final_line("Tính 7 + 5.\nĐáp số: 12", "12") == 1.0
+    assert verify_final_line("Đáp số: -12", "-12") == 1.0
 
 
 def test_reward_regression_cases():
